@@ -1,0 +1,44 @@
+---
+- name: Set up database server
+  hosts: db_server
+  become: yes
+  tasks:
+    - name: Update apt package cache
+      apt:
+        update_cache: yes
+
+    - name: Install required dependencies
+      apt:
+        name:
+          - ca-certificates
+          - curl
+          - gnupg
+        state: present
+
+    - name: Add MongoDB GPG key
+      apt_key:
+        url: https://pgp.mongodb.com/server-7.0.asc
+        state: present
+
+    - name: Create MongoDB list file manually
+      copy:
+        content: |
+          deb [ arch=amd64,arm64 ] https://repo.mongodb.org/apt/ubuntu jammy/mongodb-org/7.0 multiverse
+        dest: /etc/apt/sources.list.d/mongodb-org-7.0.list
+        mode: 0644
+
+    - name: Update apt package cache
+      apt:
+        update_cache: yes
+        force_apt_get: yes
+
+    - name: Install MongoDB
+      apt:
+        name: mongodb-org
+        state: present
+
+    - name: Start and enable MongoDB service
+      systemd:
+        name: mongod
+        state: started
+        enabled: yes

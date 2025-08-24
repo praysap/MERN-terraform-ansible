@@ -1,0 +1,138 @@
+---
+- name: Set up web server with Nginx
+  hosts: web_servers
+  become: yes
+  tasks:
+    - name: Update apt package cache
+      apt:
+        update_cache: yes
+
+    - name: Install Node.js and npm
+      apt:
+        name:
+          - nodejs
+          - npm
+        state: present
+
+    - name: Install PM2
+      npm:
+        name: pm2
+        global: yes
+
+    - name: Install Nginx
+      apt:
+        name: nginx
+        state: present
+
+    - name: Clone TravelMemory app
+      git:
+        repo: https://github.com/UnpredictablePrashant/TravelMemory.git
+        dest: /opt/travel-memory
+        version: main
+        force: yes  
+
+    - name: Install backend dependencies
+      npm:
+        path: /opt/travel-memory/backend
+
+    - name: Create .env file for backend
+      copy:
+        content: |
+          NODE_ENV=production
+          PORT=3001
+          MONGO_URI=mongodb://172.31.44.245:27017/travelmemory
+          JWT_SECRET=your-jwt-secret
+          JWT_EXPIRE=30d
+          COOKIE_EXPIRE=30
+        dest: /opt/travel-memory/backend/.env
+
+    - name: Install frontend dependencies
+      npm:
+        path: /opt/travel-memory/frontend
+
+    - name: Create .env file for frontend
+      copy:
+        content: |
+          REACT_APP_BACKEND_URL=http://52.90.182.115:3001
+        dest: /opt/travel-memory/frontend/.env
+
+    - name: Build frontend
+      shell: |
+        cd /opt/travel-memory/frontend
+        npm run build
+
+    - name: Configure Nginx for frontend
+      copy:
+        content: |
+          server {
+            listen 80;
+            server_name _;
+            root /opt/travel-memory/frontend/build;
+            index index.html index.htm;
+            
+            # Serve static files
+            location / {
+              try_files $uri $uri/ /index.html;
+            }
+            
+            # Proxy API requests to Node.js backend
+            location /api {
+              proxy_pass http://localhost:3001;
+              proxy_http_version 1.1;
+              proxy_set_header Upgrade $http_upgrade;
+              proxy_set_header Connection 'upgrade';
+              proxy_set_header Host $host;
+              proxy_set_header X-Real-IP $remote_addr;
+              proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+              proxy_set_header X-Forwarded-Proto $scheme;
+              proxy_cache_bypass $http_upgrade;
+            }
+          }
+        dest: /etc/nginx/sites-available/travel-memory
+      notify: restart nginx
+
+    - name: Enable Nginx site
+      file:
+        src: /etc/nginx/sites-available/travel-memory
+        dest: /etc/nginx/sites-enabled/travel-memory
+        state: link
+      notify: restart nginx
+
+    - name: Remove default Nginx site
+      file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+      notify: restart nginx
+
+    - name: Check if PM2 process exists
+      command: pm2 describe travel-memory-backend
+      register: pm2_check
+      ignore_errors: yes
+      args:
+        chdir: /opt/travel-memory/backend
+
+    - name: Start backend with PM2
+      command: pm2 start index.js --name "travel-memory-backend"
+      args:
+        chdir: /opt/travel-memory/backend
+      when: pm2_check.rc != 0   
+
+
+    - name: Restart backend with PM2
+      command: pm2 restart travel-memory-backend
+      args:
+        chdir: /opt/travel-memory/backend
+      when: pm2_check.rc == 0     
+
+
+    - name: Save PM2 process list
+      shell: pm2 save
+
+    - name: Set PM2 to start on boot
+      shell: pm2 startup
+
+  handlers:
+    - name: restart nginx
+      service:
+        name: nginx
+        state: restarted
